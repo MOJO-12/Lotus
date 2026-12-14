@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Crystal Lotus</title>
+<style>
+  * { margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #050818; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Animated glowing lotus. Click to bloom again."></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, S, start = performance.now();
+
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * d; canvas.height = H * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  S = Math.min(W, H) / 760;
+}
+addEventListener('resize', resize);
+resize();
+canvas.onclick = () => start = performance.now();
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const ease = x => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
+
+// ---------- background lights ----------
+const make = (n, r1, r2, alpha) => Array.from({ length: n }, () => ({
+  x: Math.random(), y: Math.random(), r: rand(r1, r2), a: alpha,
+  p: rand(0, 6.28), s: rand(0.003, 0.015),
+  c: ['120,210,255', '255,200,130', '190,150,255'][Math.floor(rand(0, 3))]
+}));
+const lights = [...make(18, 10, 28, 0.14), ...make(170, 0.5, 2.2, 0.8)];
+
+function drawLights(t) {
+  for (const l of lights) {
+    const x = l.x * W + Math.sin(t * 0.3 + l.p) * 10;
+    const y = (((l.y - t * l.s) % 1) + 1) % 1 * H;
+    const a = l.a * (0.6 + 0.4 * Math.sin(t * 2 + l.p));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, l.r * 2);
+    g.addColorStop(0, `rgba(${l.c},${a})`);
+    g.addColorStop(0.45, `rgba(${l.c},${a * 0.6})`);
+    g.addColorStop(1, `rgba(${l.c},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x - l.r * 2, y - l.r * 2, l.r * 4, l.r * 4);
+  }
+}
+
+// ---------- 3D projection ----------
+const TILT = 0.62, CAM = 1100;
+function project(x, y, z) {
+  const depth = z * Math.cos(TILT) + y * Math.sin(TILT);
+  const f = CAM / (CAM - depth);
+  return { x: x * f, y: (z * Math.sin(TILT) - y * Math.cos(TILT)) * f, d: depth };
+}
+
+// ---------- petals ----------
+const U = 18;
+const V = [-1, -0.72, -0.46, -0.22, 0, 0.22, 0.46, 0.72, 1];
+
+function buildPetal(angle, len, wid, lift, curl) {
+  const grid = V.map(() => []);
+  let rad = 18, y = 0;
+  for (let i = 0; i <= U; i++) {
+    const u = i / U;
+    const e = lift + curl * u * u;          // tips curl upward
+    if (i) { rad += Math.cos(e) * len / U; y += Math.sin(e) * len / U; }
+    const w = wid * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(u, 0.78))), 1.15);
+    V.forEach((v, j) => {
+      const side = v * w;
+      grid[j].push(project(
+        rad * Math.cos(angle) - side * Math.sin(angle),
+        y + v * v * w * 0.42,               // cupped edges
+        rad * Math.sin(angle) + side * Math.cos(angle)
+      ));
+    });
+  }
+  return grid;
+}
+
+function path(points, move = true) {
+  points.forEach((p, i) => i || !move ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+}
+
+function drawPetal(g) {
+  const left = g[0], right = g[g.length - 1], mid = g[4];
+  const base = mid[0], tip = mid[U];
+
+  const grad = ctx.createLinearGradient(base.x, base.y, tip.x, tip.y);
+  grad.addColorStop(0, 'rgba(255,205,190,0.92)');
+  grad.addColorStop(0.28, 'rgba(205,150,230,0.74)');
+  grad.addColorStop(0.65, 'rgba(90,85,190,0.62)');
+  grad.addColorStop(1, 'rgba(120,215,255,0.78)');
+  ctx.beginPath();
+  path(left);
+  path([...right].reverse(), false);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // glowing rim
+  ctx.shadowColor = '#78bfff';
+  ctx.shadowBlur = 10;
+  ctx.strokeStyle = 'rgba(195,235,255,0.9)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // long veins and fine net
+  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = 'rgba(220,230,255,0.38)';
+  ctx.beginPath();
+  for (let j = 1; j < g.length - 1; j++) path(g[j]);
+  for (let i = 2; i < U - 1; i += 2) {
+    for (const dir of [1, -1]) {
+      ctx.moveTo(mid[i].x, mid[i].y);
+      for (let k = 1; k <= 4; k++) {
+        const p = g[4 + dir * k][Math.min(U, i + k)];
+        ctx.lineTo(p.x, p.y);
+      }
+    }
+  }
+  ctx.stroke();
+
+  // sparkle dots on the veins
+  ctx.fillStyle = 'rgba(235,245,255,0.8)';
+  for (let j = 1; j < g.length - 1; j += 2) {
+    for (let i = 5 + (j % 3); i < U; i += 4) {
+      ctx.fillRect(g[j][i].x, g[j][i].y, 1.6, 1.6);
+    }
+  }
+}
+
+// ---------- golden centre ----------
+function glow(x, y, r, color, alpha) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${color},${alpha})`);
+  g.addColorStop(1, `rgba(${color},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
+function drawCore(t) {
+  glow(0, -60, 120 + Math.sin(t * 2) * 8, '255,190,110', 0.75);
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 70; i++) {
+    const a = i * 2.4, r = Math.sqrt(i / 70) * 34;
+    const b = project(Math.cos(a) * r * 0.5, 15, Math.sin(a) * r * 0.5);
+    const p = project(Math.cos(a) * r, 105 - r + Math.sin(t * 2 + i) * 3, Math.sin(a) * r);
+    ctx.strokeStyle = 'rgba(255,215,130,0.75)';
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y);
+    ctx.quadraticCurveTo(b.x, p.y + 15, p.x, p.y);
+    ctx.stroke();
+    ctx.fillStyle = '#fff3c4';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.4, 0, 6.28);
+    ctx.fill();
+  }
+  glow(0, -75, 55, '255,250,220', 0.7);
+}
+
+// ---------- stem and leaves ----------
+function drawLeaves() {
+  ctx.strokeStyle = 'rgba(60,140,140,0.8)';
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(0, 40);
+  ctx.quadraticCurveTo(25, 220, -10, 420);
+  ctx.stroke();
+  for (const [a, len] of [[0.5, 340], [2.5, 330], [1.6, 300]]) {
+    const g = buildPetal(a, len, 75, -0.75, 0.5);
+    ctx.beginPath();
+    path(g[0]);
+    path([...g[8]].reverse(), false);
+    ctx.fillStyle = 'rgba(30,85,100,0.5)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(110,220,210,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let j = 0; j < 9; j += 2) path(g[j]);
+    ctx.stroke();
+  }
+}
+
+// ---------- light ribbons ----------
+function ribbon(t, rx, ry, tilt, speed) {
+  ctx.shadowColor = '#ffc870';
+  ctx.shadowBlur = 14;
+  for (let i = 0; i < 70; i++) {
+    const a = t * speed - Math.sign(speed) * i * 0.045;
+    ctx.strokeStyle = `rgba(255,225,170,${0.95 * (1 - i / 70)})`;
+    ctx.lineWidth = 3.2 * (1 - i / 70);
+    ctx.beginPath();
+    ctx.ellipse(0, -95, rx, ry, tilt, a - 0.025, a + 0.025);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+}
+
+// count, length, width, lift angle, curl, rotation
+const layers = [
+  [11, 315, 68, -0.02, 0.45, 0.00],
+  [10, 275, 64,  0.30, 0.45, 0.30],
+  [9,  225, 54,  0.68, 0.42, 0.10],
+  [7,  170, 42,  1.00, 0.45, 0.50]
+];
+
+function frame(now) {
+  const t = now / 1000, age = (now - start) / 1000;
+  ctx.clearRect(0, 0, W, H);
+  drawLights(t);
+
+  ctx.save();
+  ctx.translate(W / 2, H * 0.54 + Math.sin(t) * 5);
+  ctx.scale(S, S);
+  glow(0, -50, 420, '110,90,210', 0.35);
+  drawLeaves();
+
+  const items = [];
+  layers.forEach(([n, len, wid, lift, curl, rot], li) => {
+    const b = ease((age - (3 - li) * 0.3) / 3);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.2832 + rot + Math.sin(t * 0.25) * 0.08;
+      const e = 1.4 + (lift - 1.4) * b + Math.sin(t * 1.2 + i) * 0.015;
+      const g = buildPetal(a, len, wid, e, curl * b);
+      items.push({ d: g[4][9].d, draw: () => drawPetal(g) });
+    }
+  });
+  items.push({ d: 75, draw: () => drawCore(t) });
+  items.sort((a, b) => a.d - b.d).forEach(item => item.draw()); // back to front
+
+  ctx.globalCompositeOperation = 'lighter';
+  glow(0, -60, 100, '255,170,110', 0.25);
+  ribbon(t, 220, 75, -0.28, 0.9);
+  ribbon(t, 185, 100, 0.42, -0.7);
+  ctx.restore();
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
